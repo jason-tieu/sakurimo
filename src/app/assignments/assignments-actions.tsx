@@ -21,8 +21,6 @@ interface AssignmentsActionsProps {
   availableUnitCodes: string[];
 }
 
-const STATUS_OPTIONS = ['all', 'todo', 'in_progress', 'submitted', 'graded', 'late', 'published', 'unpublished'];
-
 export function AssignmentsActions({
   searchQuery,
   onSearchChange,
@@ -87,9 +85,9 @@ export function AssignmentsActions({
                 className="w-full text-sm rounded-md border border-border bg-background px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand/50"
               >
                 <option value="all">All status</option>
-                {STATUS_OPTIONS.filter((s) => s !== 'all').map((s) => (
+                {availableStatuses.map((s) => (
                   <option key={s} value={s}>
-                    {s.replace('_', ' ')}
+                    {s.replace(/_/g, ' ')}
                   </option>
                 ))}
               </select>
@@ -102,7 +100,7 @@ export function AssignmentsActions({
                 className="w-full text-sm rounded-md border border-border bg-background px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand/50"
               >
                 <option value="all">All types</option>
-                {['assignment', 'quiz', 'project', 'lab', 'essay', 'presentation'].map((t) => (
+                {availableTypes.map((t) => (
                   <option key={t} value={t}>
                     {t}
                   </option>

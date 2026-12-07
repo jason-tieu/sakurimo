@@ -149,23 +149,6 @@ export function Sidebar() {
             </MotionConfig>
           </nav>
 
-          {/* Quick Stats */}
-          <div className="flex-shrink-0 px-2 py-4">
-            <div className="bg-sidebar-accent/50 rounded-lg p-3 space-y-2">
-              <div className="text-xs text-muted-foreground">Quick Stats</div>
-              <div className="grid grid-cols-2 gap-2 text-sm">
-                <div>
-                  <div className="font-semibold text-brand">3</div>
-                  <div className="text-xs text-muted-foreground">Due Soon</div>
-                </div>
-                <div>
-                  <div className="font-semibold text-brand">1</div>
-                  <div className="text-xs text-muted-foreground">Exams</div>
-                </div>
-              </div>
-            </div>
-          </div>
-
           {/* Auth Widget */}
           <AuthWidget />
         </div>

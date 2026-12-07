@@ -7,7 +7,7 @@ import { useSync } from '@/lib/syncContext';
 import { useToast } from '@/lib/toast';
 import { readAssignmentsSyncStream } from '@/lib/readSyncStream';
 import { AssignmentsActions } from './assignments-actions';
-import { AssignmentsData } from './assignments-data';
+import { AssignmentsContent } from './AssignmentsContent';
 
 export default function AssignmentsPage() {
   const { session } = useSession();
@@ -126,7 +126,7 @@ export default function AssignmentsPage() {
             availableUnitCodes={availableUnitCodes}
           />
 
-          <AssignmentsData
+          <AssignmentsContent
             onRefreshRequest={onRefreshRequest}
             onFilterOptions={handleFilterOptions}
             searchQuery={searchQuery}

@@ -3,20 +3,10 @@
 import { memo } from 'react';
 import { Calendar, BookOpen } from 'lucide-react';
 import UIButton from '@/components/UIButton';
+import type { ListAssignment } from '@/lib/assignments';
+import { safeExternalUrl } from '@/lib/assignments';
 
-export type ListAssignment = {
-  id: string;
-  unitId: string;
-  unitCode?: string;
-  title: string;
-  type: string;
-  status: string;
-  description: string;
-  dueAtFormatted: string;
-  grade: number | null;
-  maxGrade: number | null;
-  weight: number | null;
-};
+export type { ListAssignment };
 
 /** Fixed min-height for stable layout during virtualized scroll. */
 const CARD_MIN_HEIGHT = 200;
@@ -29,6 +19,7 @@ interface AssignmentCardProps {
 }
 
 function AssignmentCardInner({ assignment, statusClass, typeClass, unitCodeDisplay }: AssignmentCardProps) {
+  const url = safeExternalUrl(assignment.url);
   return (
     <div
       className="bg-card/50 backdrop-blur-sm border border-border rounded-lg p-6 hover:bg-card/70 transition-colors"
@@ -39,7 +30,7 @@ function AssignmentCardInner({ assignment, statusClass, typeClass, unitCodeDispl
           <div className="flex items-center gap-3 mb-3">
             <span className="text-sm font-medium text-muted-foreground">{unitCodeDisplay}</span>
             <span className={`px-2 py-1 rounded-full text-xs font-medium ${statusClass}`}>
-              {assignment.status.replace('_', ' ').toUpperCase()}
+              {assignment.statusLabel}
             </span>
             <span className={`text-xs font-medium ${typeClass}`}>{assignment.type.toUpperCase()}</span>
           </div>
@@ -48,29 +39,26 @@ function AssignmentCardInner({ assignment, statusClass, typeClass, unitCodeDispl
           <div className="flex items-center gap-6 text-sm text-muted-foreground">
             <div className="flex items-center gap-2">
               <Calendar className="h-4 w-4" />
-              <span>Due: {assignment.dueAtFormatted}</span>
+              <span>Due: {assignment.dueLabel}</span>
             </div>
             <div className="flex items-center gap-2">
               <BookOpen className="h-4 w-4" />
               <span>{assignment.weight != null ? `${assignment.weight}% of grade` : 'N/A'}</span>
             </div>
             <div className="flex items-center gap-2">
-              <span className="font-medium text-foreground">
-                {assignment.grade != null && assignment.maxGrade != null
-                  ? `Grade: ${assignment.grade}/${assignment.maxGrade}`
-                  : 'N/A'}
-              </span>
+              <span className="font-medium text-foreground">Grade: {assignment.gradeLabel}</span>
             </div>
           </div>
         </div>
-        <div className="ml-6 flex gap-2">
-          <UIButton variant="secondary" className="text-sm px-3 py-1">
-            View
-          </UIButton>
-          <UIButton variant="ghost" className="text-sm px-3 py-1">
-            Edit
-          </UIButton>
-        </div>
+        {url && (
+          <div className="ml-6">
+            <UIButton variant="secondary" className="text-sm px-3 py-1" asChild>
+              <a href={url} target="_blank" rel="noopener noreferrer" aria-label={`View ${assignment.title} in Canvas`}>
+                View
+              </a>
+            </UIButton>
+          </div>
+        )}
       </div>
     </div>
   );
