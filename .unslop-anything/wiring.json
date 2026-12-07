@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "targets": [
+    "src/app/page.tsx"
+  ],
+  "items": [
+    {
+      "kind": "file",
+      "value": "src/app/page.tsx",
+      "file": "src/app/page.tsx",
+      "line": 1
+    }
+  ]
+}

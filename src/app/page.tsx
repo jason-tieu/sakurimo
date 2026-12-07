@@ -1,227 +1,201 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { Calendar, Clock, TrendingUp, BookOpen, AlertCircle } from 'lucide-react';
-import { mockDashboardStats, mockUpcomingItems } from '@/lib/mock';
-import { useStorage } from '@/lib/storageContext';
+import Link from 'next/link';
+import { useEffect, useMemo, useState } from 'react';
 import { useSession } from '@/lib/supabase/SupabaseProvider';
+import { safeExternalUrl } from '@/lib/assignments';
+import type { ListAssignment } from '@/lib/assignments';
 import SectionWrapper from '@/components/SectionWrapper';
-import UIButton from '@/components/UIButton';
+import { Button } from '@/components/ui/button';
+import { useAssignments } from './assignments/useAssignments';
+
+const COMING_UP_LIMIT = 5;
+const DUE_SOON_MS = 14 * 86_400_000;
+const NO_FILTERS = { searchQuery: '', statusFilter: 'all', typeFilter: 'all', unitFilter: 'all' };
+// Brand pink is under 4.5:1 on white at body size, so small links use the text colour + underline.
+const TEXT_LINK = 'text-foreground underline decoration-brand underline-offset-4 hover:text-brand';
+
+const relative = new Intl.RelativeTimeFormat('en-AU', { numeric: 'auto' });
+
+/** "in 20 minutes", "in 5 hours", "tomorrow", "in 3 days" — days counted between local midnights. */
+function dueIn(dueAt: string, now = Date.now()): string {
+  const due = new Date(dueAt);
+  const ms = due.getTime() - now;
+  if (Math.abs(ms) < 3_600_000) return relative.format(Math.trunc(ms / 60_000), 'minute');
+  if (Math.abs(ms) < 86_400_000 && due.getDate() === new Date(now).getDate()) {
+    return relative.format(Math.round(ms / 3_600_000), 'hour');
+  }
+  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  return relative.format(Math.round((midnight(due) - midnight(new Date(now))) / 86_400_000), 'day');
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+function TitleLink({ a, className = '' }: { a: ListAssignment; className?: string }) {
+  const url = safeExternalUrl(a.url);
+  if (!url) return <span className={className}>{a.title}</span>;
+  return (
+    <a
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={`underline decoration-muted-foreground/40 underline-offset-4 hover:decoration-brand ${className}`}
+    >
+      {a.title}
+    </a>
+  );
+}
+
+function ComingUpRow({ a, now }: { a: ListAssignment; now: number }) {
+  return (
+    <li className="flex flex-col gap-1 py-3 sm:flex-row sm:items-baseline sm:gap-4">
+      <span className="text-sm text-muted-foreground sm:w-24 sm:shrink-0 sm:truncate" title={a.unitCode}>
+        {a.unitCode}
+      </span>
+      <TitleLink a={a} className="min-w-0 flex-1 font-medium text-foreground" />
+      <span className="shrink-0 text-sm text-muted-foreground tabular-nums">
+        {a.dueLabel} · <span className="font-medium text-foreground">{a.dueAt ? dueIn(a.dueAt, now) : ''}</span>
+      </span>
+    </li>
+  );
+}
+
+/** Re-render relative times when the tab comes back into view and once a minute. */
+function useNow(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    const id = setInterval(tick, 60_000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, []);
+  return now;
+}
 
 export default function Dashboard() {
-  const storage = useStorage();
-  const { isLoading } = useSession();
-  const [stats] = useState(mockDashboardStats);
-  const [upcomingItems] = useState(mockUpcomingItems);
-  const [storageStats, setStorageStats] = useState<{
-    units: number;
-    assignments: number;
-    exams: number;
-  } | null>(null);
+  const { session } = useSession();
+  const { assignments, allSorted, loading, error, hasInitiallyLoaded, refresh } =
+    useAssignments(NO_FILTERS);
+  const now = useNow();
 
-  // Load synced counts from storage once session is ready
-  useEffect(() => {
-    if (isLoading) return;
-
-    const loadStorageData = async () => {
-      try {
-        const [units, assignments, exams] = await Promise.all([
-          storage.listUnits(),
-          storage.listAssignments(),
-          storage.listExams(),
-        ]);
-
-        setStorageStats({
-          units: units.length,
-          assignments: assignments.length,
-          exams: exams.length,
-        });
-      } catch {
-        setStorageStats({ units: 0, assignments: 0, exams: 0 });
-      }
+  const { next, comingUp, latestDue, unitCount, dueSoonCount } = useMemo(() => {
+    const future = allSorted.filter((a) => a.dueAt && new Date(a.dueAt).getTime() >= now);
+    const past = allSorted.filter((a) => a.dueAt && new Date(a.dueAt).getTime() < now);
+    return {
+      next: future[0] ?? null,
+      comingUp: future.slice(1, COMING_UP_LIMIT + 1),
+      latestDue: past.at(-1) ?? null,
+      dueSoonCount: future.filter((a) => new Date(a.dueAt!).getTime() <= now + DUE_SOON_MS).length,
+      unitCount: new Set(assignments.map((a) => a.unitCode).filter((c) => c !== 'N/A')).size,
     };
+  }, [allSorted, assignments, now]);
 
-    loadStorageData();
-  }, [storage, isLoading]);
+  const h1 = 'text-4xl sm:text-5xl font-bold tracking-tight text-foreground';
 
-  const formatDate = (date: Date) => {
-    return new Intl.DateTimeFormat('en-AU', {
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    }).format(date);
-  };
+  let body: React.ReactNode;
+  // Also covers the first signed-in fetch after a signed-out pass, so "No assignments yet" never flashes.
+  if (!hasInitiallyLoaded || (loading && assignments.length === 0 && !error && session)) {
+    body = (
+      <div role="status" className="space-y-4">
+        <span className="sr-only">Loading your deadlines…</span>
+        <div className="h-12 w-2/3 rounded bg-muted/50 motion-safe:animate-pulse" />
+        <div className="h-6 w-1/2 rounded bg-muted/50 motion-safe:animate-pulse" />
+      </div>
+    );
+  } else if (!session) {
+    body = (
+      <>
+        <h1 className={`${h1} mb-4`}>Your deadlines, in one place</h1>
+        <p className="text-lg text-muted-foreground">
+          <Link href="/auth/sign-in" className={TEXT_LINK}>
+            Sign in
+          </Link>{' '}
+          to see what&apos;s due next across your Canvas units.
+        </p>
+      </>
+    );
+  } else if (error && assignments.length === 0) {
+    body = (
+      <div role="alert" className="space-y-4">
+        <h1 className={h1}>Couldn&apos;t load your deadlines</h1>
+        <p className="text-muted-foreground">{error}</p>
+        <Button variant="outline" onClick={refresh} disabled={loading}>
+          {loading ? 'Trying…' : 'Try again'}
+        </Button>
+      </div>
+    );
+  } else {
+    const soonLine = `${dueSoonCount === 0 ? 'Nothing' : dueSoonCount} due in the next 14 days.`;
+    body = (
+      <>
+        {next ? (
+          <>
+            <p className="text-sm font-medium text-muted-foreground mb-2">Next up · {next.unitCode}</p>
+            <h1 className={`${h1} mb-3 break-words text-balance`}>
+              <TitleLink a={next} />
+            </h1>
+            {/* 30px semibold: large text, so brand pink meets the 3:1 contrast rule. */}
+            <p className="text-3xl font-semibold text-brand">Due {dueIn(next.dueAt!, now)}</p>
+            <p className="mt-1 text-muted-foreground tabular-nums">
+              {next.dueLabel}. {soonLine}
+            </p>
+          </>
+        ) : (
+          <>
+            <h1 className={`${h1} mb-4`}>Nothing due in the next 14 days</h1>
+            {assignments.length === 0 ? (
+              <p className="text-lg text-muted-foreground">
+                No assignments yet.{' '}
+                <Link href="/assignments" className={TEXT_LINK}>
+                  Sync from Canvas
+                </Link>{' '}
+                to bring them in.
+              </p>
+            ) : (
+              <p className="text-lg text-muted-foreground">
+                None of your {plural(assignments.length, 'assignment')} has a due date ahead
+                {latestDue ? `; the most recent was due ${latestDue.dueLabel}` : ''}. If you&apos;re in a
+                new teaching period,{' '}
+                <Link href="/assignments" className={TEXT_LINK}>
+                  sync from Canvas
+                </Link>
+                .
+              </p>
+            )}
+          </>
+        )}
 
-  const getPriorityColor = (priority: string) => {
-    switch (priority) {
-      case 'high': return 'text-red-500';
-      case 'medium': return 'text-yellow-500';
-      case 'low': return 'text-green-500';
-      default: return 'text-muted-foreground';
-    }
-  };
+        {comingUp.length > 0 && (
+          <section className="mt-12" aria-labelledby="coming-up">
+            <h2 id="coming-up" className="text-xl font-semibold text-foreground">
+              After that
+            </h2>
+            <ol className="mt-2 divide-y divide-border">
+              {comingUp.map((a) => (
+                <ComingUpRow key={a.id} a={a} now={now} />
+              ))}
+            </ol>
+          </section>
+        )}
+
+        <p className="mt-12 text-sm text-muted-foreground">
+          {plural(assignments.length, 'assignment')} from {plural(unitCount, 'unit')}.{' '}
+          <Link href="/assignments" className={TEXT_LINK}>
+            View all assignments
+          </Link>
+        </p>
+      </>
+    );
+  }
 
   return (
     <main className="relative">
       <SectionWrapper className="overflow-hidden">
-        <div className="relative z-20 mx-auto max-w-6xl px-6">
-          {/* Header */}
-          <div className="mb-8">
-            <h1 className="text-4xl sm:text-5xl font-bold tracking-tight text-foreground mb-4">
-              Welcome back! 👋
-            </h1>
-            <p className="text-lg text-muted-foreground">
-              Here&apos;s what&apos;s happening with your academic journey today.
-            </p>
-          </div>
-
-          {/* Stats Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-            <div className="bg-card/50 backdrop-blur-sm border border-border rounded-lg p-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm text-muted-foreground">Upcoming Assignments</p>
-                  <p className="text-2xl font-bold text-foreground">{stats.upcomingAssignments}</p>
-                </div>
-                <BookOpen className="h-8 w-8 text-brand" />
-              </div>
-            </div>
-
-            <div className="bg-card/50 backdrop-blur-sm border border-border rounded-lg p-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm text-muted-foreground">Overdue</p>
-                  <p className="text-2xl font-bold text-foreground">{stats.overdueAssignments}</p>
-                </div>
-                <AlertCircle className="h-8 w-8 text-red-500" />
-              </div>
-            </div>
-
-            <div className="bg-card/50 backdrop-blur-sm border border-border rounded-lg p-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm text-muted-foreground">Upcoming Exams</p>
-                  <p className="text-2xl font-bold text-foreground">{stats.upcomingExams}</p>
-                </div>
-                <Calendar className="h-8 w-8 text-brand" />
-              </div>
-            </div>
-
-            <div className="bg-card/50 backdrop-blur-sm border border-border rounded-lg p-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="text-sm text-muted-foreground">Current GPA</p>
-                  <p className="text-2xl font-bold text-foreground">{stats.currentGPA?.toFixed(1) || 'N/A'}</p>
-                </div>
-                <TrendingUp className="h-8 w-8 text-green-500" />
-              </div>
-            </div>
-          </div>
-
-          {/* Synced data indicator */}
-          <div className="mt-4 text-center">
-            <p className="text-xs text-muted-foreground">
-              {storageStats === null
-                ? 'Syncing…'
-                : `Synced: ${storageStats.units} units, ${storageStats.assignments} assignments, ${storageStats.exams} exams`}
-            </p>
-          </div>
-
-          {/* Main Content Grid */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-            {/* Upcoming Items */}
-            <div className="space-y-6">
-              <div className="flex items-center justify-between">
-                <h2 className="text-2xl font-bold text-foreground">Due Soon</h2>
-                <UIButton variant="secondary" className="text-sm px-3 py-1">
-                  View All
-                </UIButton>
-              </div>
-              
-              <div className="space-y-3">
-                {upcomingItems.map((item) => (
-                  <div key={item.id} className="bg-card/50 backdrop-blur-sm border border-border rounded-lg p-4 hover:bg-card/70 transition-colors">
-                    <div className="flex items-start justify-between">
-                      <div className="flex-1">
-                        <div className="flex items-center gap-2 mb-2">
-                          <span className={`text-xs font-medium ${getPriorityColor(item.priority)}`}>
-                            {item.priority.toUpperCase()}
-                          </span>
-                          <span className="text-xs text-muted-foreground">{item.unitCode}</span>
-                        </div>
-                        <h3 className="font-semibold text-foreground mb-1">{item.title}</h3>
-                        <p className="text-sm text-muted-foreground">
-                          {formatDate(item.dueAt)} • {item.type}
-                        </p>
-                      </div>
-                      <div className="ml-4">
-                        {item.type === 'assignment' ? (
-                          <BookOpen className="h-5 w-5 text-muted-foreground" />
-                        ) : (
-                          <Calendar className="h-5 w-5 text-muted-foreground" />
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Today's Schedule */}
-            <div className="space-y-6">
-              <div className="flex items-center justify-between">
-                <h2 className="text-2xl font-bold text-foreground">Today&apos;s Schedule</h2>
-                <UIButton variant="secondary" className="text-sm px-3 py-1">
-                  View Calendar
-                </UIButton>
-              </div>
-              
-              <div className="space-y-3">
-                <div className="bg-card/50 backdrop-blur-sm border border-border rounded-lg p-4">
-                  <div className="flex items-center gap-3">
-                    <div className="w-2 h-2 bg-brand rounded-full"></div>
-                    <div className="flex-1">
-                      <h3 className="font-semibold text-foreground">COMP3506 Lecture</h3>
-                      <p className="text-sm text-muted-foreground">10:00 AM - 11:00 AM</p>
-                    </div>
-                    <Clock className="h-4 w-4 text-muted-foreground" />
-                  </div>
-                </div>
-                
-                <div className="bg-card/50 backdrop-blur-sm border border-border rounded-lg p-4">
-                  <div className="flex items-center gap-3">
-                    <div className="w-2 h-2 bg-green-500 rounded-full"></div>
-                    <div className="flex-1">
-                      <h3 className="font-semibold text-foreground">Study Group - Algorithms</h3>
-                      <p className="text-sm text-muted-foreground">6:00 PM - 8:00 PM</p>
-                    </div>
-                    <Clock className="h-4 w-4 text-muted-foreground" />
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Quick Actions */}
-          <div className="mt-8">
-            <h2 className="text-2xl font-bold text-foreground mb-6">Quick Actions</h2>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <UIButton variant="primary" className="h-16 flex items-center justify-center gap-2">
-                <BookOpen className="h-5 w-5" />
-                Add Assignment
-              </UIButton>
-              <UIButton variant="secondary" className="h-16 flex items-center justify-center gap-2">
-                <Calendar className="h-5 w-5" />
-                Schedule Study Session
-              </UIButton>
-              <UIButton variant="secondary" className="h-16 flex items-center justify-center gap-2">
-                <TrendingUp className="h-5 w-5" />
-                View Grades
-              </UIButton>
-            </div>
-          </div>
-        </div>
+        {/* pb-24 keeps the last line clear of the floating theme button on phones. */}
+        <div className="relative z-20 mx-auto max-w-3xl px-6 pb-24">{body}</div>
       </SectionWrapper>
     </main>
   );
